@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: demo-app
+  labels: &labels
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: lab3-shop
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api-gateway
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      containers:
+        - name: api-gateway
+          image: lab3/api-gateway:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PRODUCT_SERVICE_URL
+              value: http://product-service:8080
+            - name: ORDER_SERVICE_URL
+              value: http://order-service:8080
+            - name: ERROR_RATE
+              value: "0"
+            - name: LATENCY_MS
+              value: "0"
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 300m, memory: 192Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: lab3-shop
+spec:
+  selector:
+    app.kubernetes.io/name: api-gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# Public access to the shop API through Cilium Ingress (HTTPS, self-signed cert)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-gateway
+  namespace: demo-app
+  annotations:
+    cert-manager.io/cluster-issuer: selfsigned-cluster-issuer
+spec:
+  ingressClassName: cilium
+  tls:
+    - hosts: [shop.lab3.local]
+      secretName: shop-tls
+  rules:
+    - host: shop.lab3.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  name: http

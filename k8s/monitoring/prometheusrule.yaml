@@ -1,0 +1,102 @@
+# Custom alert rules for Lab 3 (names prefixed "Lab3" -> no clash with chart rules).
+# label release: kps -> selected by Prometheus (ruleSelector of release kps)
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: lab3-alert-rules
+  namespace: demo-app
+  labels:
+    release: kps
+    app.kubernetes.io/part-of: lab3-shop
+spec:
+  groups:
+    - name: lab3-app.rules
+      rules:
+        # 1) A scrape target of the shop is down (pod not answering /metrics)
+        - alert: Lab3AppTargetDown
+          expr: up{namespace="demo-app", job=~"api-gateway|product-service|order-service"} == 0
+          for: 1m
+          labels:
+            severity: critical
+            team: lab3
+          annotations:
+            summary: "Target {{ $labels.job }} ({{ $labels.pod }}) is DOWN"
+            description: "Prometheus could not scrape {{ $labels.instance }} of {{ $labels.job }} in namespace {{ $labels.namespace }} for more than 1 minute."
+
+        # 2) A service of the shop has no available replica (e.g. scaled to 0 / crash)
+        - alert: Lab3AppNoReplicasAvailable
+          expr: kube_deployment_status_replicas_available{namespace="demo-app", deployment=~"api-gateway|product-service|order-service"} == 0
+          for: 1m
+          labels:
+            severity: critical
+            team: lab3
+          annotations:
+            summary: "Deployment {{ $labels.deployment }} has 0 available replicas"
+            description: "Deployment {{ $labels.namespace }}/{{ $labels.deployment }} has had no available replica for more than 1 minute. The service is unavailable."
+
+        # 3) More than 5% of requests answered with HTTP 5xx
+        - alert: Lab3AppHighErrorRate
+          expr: |
+            (
+              sum by (namespace, job) (rate(http_requests_total{namespace="demo-app", status_code=~"5.."}[2m]))
+            /
+              sum by (namespace, job) (rate(http_requests_total{namespace="demo-app"}[2m]))
+            ) > 0.05
+          for: 1m
+          labels:
+            severity: warning
+            team: lab3
+          annotations:
+            summary: "High HTTP 5xx error rate on {{ $labels.job }}"
+            description: "{{ $labels.job }} returns 5xx for {{ $value | humanizePercentage }} of requests (threshold 5%) over the last 2 minutes."
+
+        # 4) p95 latency above 500ms
+        - alert: Lab3AppHighLatencyP95
+          expr: |
+            histogram_quantile(0.95,
+              sum by (namespace, job, le) (rate(http_request_duration_seconds_bucket{namespace="demo-app"}[5m]))
+            ) > 0.5
+          for: 2m
+          labels:
+            severity: warning
+            team: lab3
+          annotations:
+            summary: "High p95 latency on {{ $labels.job }}"
+            description: "p95 latency of {{ $labels.job }} is {{ $value | humanizeDuration }} (threshold 500ms) for more than 2 minutes."
+
+    - name: lab3-infra.rules
+      rules:
+        # 5) Node CPU usage above 80%
+        - alert: Lab3NodeCPUHigh
+          expr: |
+            (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 80
+          for: 5m
+          labels:
+            severity: warning
+            team: lab3
+          annotations:
+            summary: "CPU usage on node {{ $labels.instance }} is above 80%"
+            description: "Node {{ $labels.instance }} CPU usage is {{ $value | printf \"%.1f\" }}% for more than 5 minutes."
+
+        # 6) Node memory usage above 90%
+        - alert: Lab3NodeMemoryHigh
+          expr: |
+            (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 90
+          for: 5m
+          labels:
+            severity: warning
+            team: lab3
+          annotations:
+            summary: "Memory usage on node {{ $labels.instance }} is above 90%"
+            description: "Node {{ $labels.instance }} memory usage is {{ $value | printf \"%.1f\" }}% for more than 5 minutes."
+
+        # 7) Pod restarting too often (CrashLoop) in the shop namespace
+        - alert: Lab3PodRestartingTooOften
+          expr: increase(kube_pod_container_status_restarts_total{namespace="demo-app"}[10m]) > 3
+          for: 1m
+          labels:
+            severity: warning
+            team: lab3
+          annotations:
+            summary: "Pod {{ $labels.pod }} is restarting too often"
+            description: "Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} restarted {{ $value | printf \"%.0f\" }} times in the last 10 minutes."

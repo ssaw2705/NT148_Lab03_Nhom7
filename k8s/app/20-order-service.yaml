@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-service
+  namespace: demo-app
+  labels: &labels
+    app.kubernetes.io/name: order-service
+    app.kubernetes.io/part-of: lab3-shop
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-service
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      containers:
+        - name: order-service
+          image: lab3/order-service:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PRODUCT_SERVICE_URL
+              value: http://product-service:8080
+            - name: ERROR_RATE
+              value: "0"
+            - name: LATENCY_MS
+              value: "0"
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 300m, memory: 192Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-service
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: order-service
+    app.kubernetes.io/part-of: lab3-shop
+spec:
+  selector:
+    app.kubernetes.io/name: order-service
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

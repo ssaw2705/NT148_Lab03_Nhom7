@@ -1,0 +1,178 @@
+# =============================================================================
+# kube-prometheus-stack values for Lab 3
+#   Chart      : prometheus-community/kube-prometheus-stack
+#   Version    : 65.1.1   (pinned, see KPS_VERSION in scripts/02-install-monitoring.sh)
+#   Release    : kps       Namespace: monitoring
+# Includes: Prometheus Operator, Prometheus, Alertmanager, Grafana,
+#           node-exporter, kube-state-metrics.
+#
+# NO token / password in this file:
+#   - Grafana admin user/password -> Secret monitoring/grafana-admin
+#   - Slack webhook + SMTP password -> Secret monitoring/alertmanager-notify,
+#     mounted into Alertmanager at /etc/alertmanager/secrets/alertmanager-notify/
+#     and read with *_file options.
+# =============================================================================
+fullnameOverride: kps
+
+# Shared ingress settings (Cilium Ingress + cert-manager self-signed ClusterIssuer)
+# Each UI gets its own hostname and its own TLS secret.
+
+# ----------------------------------------------------------------------------- Prometheus Operator
+prometheusOperator:
+  enabled: true
+
+# ----------------------------------------------------------------------------- Prometheus
+prometheus:
+  enabled: true
+  ingress:
+    enabled: true
+    ingressClassName: cilium
+    annotations:
+      cert-manager.io/cluster-issuer: selfsigned-cluster-issuer
+    hosts: [prometheus.lab3.local]
+    paths: [/]
+    pathType: Prefix
+    tls:
+      - secretName: prometheus-tls
+        hosts: [prometheus.lab3.local]
+  prometheusSpec:
+    externalUrl: https://prometheus.lab3.local
+    retention: 3d
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    # Only pick up ServiceMonitor/PodMonitor/PrometheusRule labelled release=kps
+    # (default behaviour of the chart, written explicitly for clarity)
+    serviceMonitorSelectorNilUsesHelmValues: true
+    podMonitorSelectorNilUsesHelmValues: true
+    ruleSelectorNilUsesHelmValues: true
+    serviceMonitorNamespaceSelector: {}   # look in every namespace (demo-app included)
+    ruleNamespaceSelector: {}
+    resources:
+      requests: { cpu: 200m, memory: 512Mi }
+      limits: { memory: 1536Mi }
+
+# ----------------------------------------------------------------------------- Alertmanager
+alertmanager:
+  enabled: true
+  ingress:
+    enabled: true
+    ingressClassName: cilium
+    annotations:
+      cert-manager.io/cluster-issuer: selfsigned-cluster-issuer
+    hosts: [alertmanager.lab3.local]
+    paths: [/]
+    pathType: Prefix
+    tls:
+      - secretName: alertmanager-tls
+        hosts: [alertmanager.lab3.local]
+  alertmanagerSpec:
+    externalUrl: https://alertmanager.lab3.local
+    # Mounted at /etc/alertmanager/secrets/alertmanager-notify/<key>
+    secrets:
+      - alertmanager-notify
+  config:
+    global:
+      resolve_timeout: 5m
+      # SMTP (Gmail example). Password is read from the mounted Secret file.
+      smtp_smarthost: smtp.gmail.com:587
+      smtp_from: lab3-alerts@example.com          # <-- change: sender address
+      smtp_auth_username: lab3-alerts@example.com # <-- change: SMTP login
+      smtp_auth_password_file: /etc/alertmanager/secrets/alertmanager-notify/smtp-password
+      smtp_require_tls: true
+    route:
+      receiver: slack-and-email
+      group_by: [alertname, namespace, severity]
+      group_wait: 30s
+      group_interval: 2m
+      repeat_interval: 2h
+      routes:
+        # Heartbeat alerts of the chart -> drop
+        - receiver: "null"
+          matchers: ['alertname = "Watchdog"']
+        - receiver: "null"
+          matchers: ['alertname = "InfoInhibitor"']
+    inhibit_rules:
+      - source_matchers: ['severity = "critical"']
+        target_matchers: ['severity =~ "warning|info"']
+        equal: [namespace, alertname]
+    receivers:
+      - name: "null"
+      - name: slack-and-email
+        slack_configs:
+          - api_url_file: /etc/alertmanager/secrets/alertmanager-notify/slack-webhook-url
+            channel: "#lab3-alerts"                # <-- change: your Slack channel
+            send_resolved: true
+            username: Alertmanager
+            icon_emoji: ":rotating_light:"
+            title: '[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }}'
+            text: |-
+              {{ range .Alerts }}
+              *Alert:* {{ .Labels.alertname }}  |  *Severity:* `{{ .Labels.severity }}`
+              *Summary:* {{ .Annotations.summary }}
+              *Description:* {{ .Annotations.description }}
+              *Labels:* {{ range .Labels.SortedPairs }}`{{ .Name }}={{ .Value }}` {{ end }}
+              {{ end }}
+        email_configs:
+          - to: lab3-oncall@example.com              # <-- change: recipient(s)
+            send_resolved: true
+            headers:
+              Subject: '[Lab3][{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }})'
+    templates:
+      - /etc/alertmanager/config/*.tmpl
+
+# ----------------------------------------------------------------------------- Grafana
+grafana:
+  enabled: true
+  admin:
+    existingSecret: grafana-admin          # created by scripts/02-install-monitoring.sh
+    userKey: admin-user
+    passwordKey: admin-password
+  ingress:
+    enabled: true
+    ingressClassName: cilium
+    annotations:
+      cert-manager.io/cluster-issuer: selfsigned-cluster-issuer
+    hosts: [grafana.lab3.local]
+    path: /
+    tls:
+      - secretName: grafana-tls
+        hosts: [grafana.lab3.local]
+  grafana.ini:
+    server:
+      root_url: https://grafana.lab3.local
+  # Keep the chart's built-in dashboards off: Lab 3 ships its own dashboards
+  defaultDashboardsEnabled: false
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard            # ConfigMaps with grafana_dashboard="1" are loaded
+      labelValue: "1"
+      searchNamespace: ALL
+      folderAnnotation: grafana_folder    # put dashboards into the folder from this annotation
+      provider:
+        foldersFromFilesStructure: true
+    datasources:
+      enabled: true
+      defaultDatasourceEnabled: true
+
+# ----------------------------------------------------------------------------- Exporters
+nodeExporter:
+  enabled: true
+prometheus-node-exporter:
+  # Docker Desktop / kind: host "/" is not a shared mount -> disable rootfs mount
+  hostRootFsMount:
+    enabled: false
+kubeStateMetrics:
+  enabled: true
+
+# ----------------------------------------------------------------------------- kind specifics
+# Control-plane components in kind listen on 127.0.0.1 and there is no kube-proxy
+# (Cilium replaces it) -> disable their scrape targets to avoid false "down" alerts.
+kubeProxy:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false

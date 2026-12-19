@@ -1,0 +1,25 @@
+# One ServiceMonitor scrapes /metrics of the 3 services of the shop.
+#  - label release: kps     -> selected by Prometheus (serviceMonitorSelector of release kps)
+#  - selector               -> Services labelled app.kubernetes.io/part-of=lab3-shop
+#  - port: http             -> the *named* port of each Service
+#  - jobLabel               -> job = value of app.kubernetes.io/name (api-gateway, ...)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: lab3-shop
+  namespace: demo-app
+  labels:
+    release: kps
+    app.kubernetes.io/part-of: lab3-shop
+spec:
+  jobLabel: app.kubernetes.io/name
+  namespaceSelector:
+    matchNames: [demo-app]
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: lab3-shop
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s

@@ -1,0 +1,27 @@
+# Helm values for Cilium (chart cilium/cilium, version pinned in scripts/00-create-cluster.sh)
+# Cilium = CNI + kube-proxy replacement + Ingress Controller (ingressClassName: cilium)
+k8sServiceHost: lab3-control-plane   # API server reachable without kube-proxy (kind node name)
+k8sServicePort: 6443
+kubeProxyReplacement: true
+
+ipam:
+  mode: kubernetes
+
+image:
+  pullPolicy: IfNotPresent
+
+operator:
+  replicas: 1
+
+ingressController:
+  enabled: true
+  default: true
+  loadbalancerMode: shared          # one shared Envoy listener for every Ingress
+  service:
+    type: NodePort                  # kind has no cloud LoadBalancer
+    insecureNodePort: 30080
+    secureNodePort: 30443
+
+# Hubble is not required for the lab, keep the cluster light
+hubble:
+  enabled: false

@@ -1,0 +1,36 @@
+# Continuous traffic so the dashboards and rate()-based alerts have data.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loadgen
+  namespace: demo-app
+  labels:
+    app.kubernetes.io/name: loadgen
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: loadgen
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: loadgen
+    spec:
+      containers:
+        - name: loadgen
+          image: curlimages/curl:8.11.1
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              GW=http://api-gateway:8080
+              while true; do
+                curl -s -o /dev/null $GW/api/products
+                curl -s -o /dev/null $GW/api/products/$(( $(date +%s) % 7 + 1 ))   # ids 6,7 -> 404
+                curl -s -o /dev/null -X POST -H 'Content-Type: application/json' \
+                     -d "{\"product_id\": $(( $(date +%s) % 5 + 1 )), \"quantity\": 2}" $GW/api/orders
+                curl -s -o /dev/null $GW/api/orders
+                sleep 0.5
+              done
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }

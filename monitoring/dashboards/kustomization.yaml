@@ -1,0 +1,23 @@
+# Builds 2 ConfigMaps (one per dashboard JSON) in namespace monitoring.
+# The Grafana sidecar loads every ConfigMap labelled grafana_dashboard="1"
+# into the folder given by the grafana_folder annotation.
+#   kubectl apply -k monitoring/dashboards
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/part-of: lab3-shop
+  annotations:
+    grafana_folder: Lab3
+
+configMapGenerator:
+  - name: grafana-dashboard-k8s-namespaces
+    files:
+      - k8s-namespaces-overview.json
+  - name: grafana-dashboard-demo-app
+    files:
+      - demo-app.json

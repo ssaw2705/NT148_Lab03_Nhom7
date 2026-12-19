@@ -1,0 +1,8 @@
+.env
+*.secret.yaml
+__pycache__/
+*.pyc
+.venv/
+.vscode/
+.idea/
+*.pdf
